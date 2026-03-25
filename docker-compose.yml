@@ -1,0 +1,128 @@
+version: "3.9"
+
+services:
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: devsecops
+      POSTGRES_PASSWORD: devsecops
+      POSTGRES_DB: devsecops
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U devsecops -d devsecops"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  ml_trainer:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: >
+      sh -c "
+        if [ ! -f /app/ml/models/threat_model.joblib ]; then
+          echo '--- Training ML threat detection model ---';
+          python /app/ml/train.py --samples 10000 --output /app/ml/models/threat_model.joblib;
+          echo '--- Model training complete ---';
+        else
+          echo '--- Pre-trained model found, skipping ---';
+        fi
+      "
+    volumes:
+      - ml_models:/app/ml/models
+      - ./ml:/app/ml
+    environment:
+      PYTHONUNBUFFERED: "1"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://devsecops:devsecops@db:5432/devsecops
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:-super-secret-change-in-production-256-bits}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ALLOWED_ORIGINS: '["http://localhost:3000","http://localhost:5173","http://127.0.0.1:3000"]'
+      THREAT_MODEL_PATH: /app/ml/models/threat_model.joblib
+      RISK_THRESHOLD_HIGH: "20"
+      RISK_THRESHOLD_MEDIUM: "10"
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      PYTHONUNBUFFERED: "1"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ml_trainer:
+        condition: service_completed_successfully
+    volumes:
+      - ml_models:/app/ml/models
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  celery_worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: celery -A app.core.celery_app worker --loglevel=info -c 2 -Q default
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://devsecops:devsecops@db:5432/devsecops
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:-super-secret-change-in-production-256-bits}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      THREAT_MODEL_PATH: /app/ml/models/threat_model.joblib
+      PYTHONUNBUFFERED: "1"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ml_trainer:
+        condition: service_completed_successfully
+    volumes:
+      - ml_models:/app/ml/models
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  ml_models:
