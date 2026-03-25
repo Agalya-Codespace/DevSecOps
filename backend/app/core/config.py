@@ -1,3 +1,4 @@
+  import os
 from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -9,11 +10,11 @@ class Settings(BaseSettings):
     APP_VERSION: str = "1.0.0"
 
     # Database
-    DATABASE_URL: str = "postgresql+asyncpg://devsecops:devsecops@db:5432/devsecops"
+    DATABASE_URL: str = os.getenv("DATABASE_URL")
     DATABASE_ECHO: bool = False
 
     # Redis
-    REDIS_URL: str = "redis://redis:6379/0"
+    REDIS_URL: str = os.getenv("REDIS_URL")
 
     # Security / JWT
     SECRET_KEY: str = "change-me-in-production-use-256-bit-random-key"
