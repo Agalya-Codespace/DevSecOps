@@ -11,10 +11,12 @@ class Settings(BaseSettings):
 
     # Database
     DATABASE_URL: str = os.getenv("DATABASE_URL")
+    if DATABASE_URL:
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://")
     DATABASE_ECHO: bool = False
 
     # Redis
-    REDIS_URL: str = os.getenv("REDIS_URL")
+    REDIS_URL: str = os.getenv("REDIS_URL", "")
 
     # Security / JWT
     SECRET_KEY: str = "change-me-in-production-use-256-bit-random-key"
